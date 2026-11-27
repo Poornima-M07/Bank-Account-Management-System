@@ -2,7 +2,7 @@
 
 A dependency-free core-banking **simulation** with a C console implementation and a static browser sandbox. Both implementations use the same demo accounts, ledger fields, authorization rules, and transaction limits. They are separate workspaces: the C program reads/writes local files, while the web app stores its data in that browser's local storage.
 
-> This is an educational demo, not a financial product. PINs and account data are stored locally without production-grade encryption, identity verification, fraud controls, or bank connectivity. Never use real credentials, personal information, or money.
+> This is an educational demo, not a financial product. The C program stores account PINs as salted PBKDF2-SHA256 hashes, but its local account and transaction files are not encrypted. Use OS/filesystem encryption to protect those files at rest. The demo has no production-grade identity verification, fraud controls, or bank connectivity. Never use real credentials, personal information, or money.
 
 ## Sandbox accounts
 
@@ -16,13 +16,13 @@ The browser seeds these accounts the first time it is opened. The C program seed
 
 Use **Load demo accounts** to replace the current records after confirmation, or **Reset workspace** for an immediate one-click reset to these starter records. The frozen business account is included to try status-aware operations; unfreezing it requires its PIN.
 
-The teller / sandbox operator authorization PIN for opening a **new** account is `0000`. This is a fixed demo credential, not an account PIN and never appropriate for production.
+For the browser sandbox, the teller / sandbox operator PIN for opening a **new** account is `0000`. In the C console, account opening instead requires `FINOVA_TELLER_PIN` to be set in the environment; opening accounts is disabled when it is unset.
 
 ## New-account verification gate
 
-Newly opened accounts are stored with `is_demo: 0` and shown as **VERIFIED**. Creating one requires all of the following before the account is saved:
+Newly opened accounts are stored with `is_demo: 0` and shown as **VERIFIED**. In the C console, set `FINOVA_TELLER_PIN` before starting `bank`; creating an account requires all of the following before the account is saved:
 
-1. Enter the teller / sandbox operator PIN (`0000`).
+1. Enter the configured teller / sandbox operator PIN.
 2. Provide an ID / KYC simulation reference in the form `KYC-1234` (the suffix accepts 4–16 uppercase letters or digits).
 3. Explicitly confirm that applicant details were reviewed.
 4. Enter a four-digit account PIN twice and match the entries.
@@ -30,7 +30,7 @@ Newly opened accounts are stored with `is_demo: 0` and shown as **VERIFIED**. Cr
 
 An incorrect teller PIN gives attempt feedback; three bad entries reject that opening attempt. Missing/invalid KYC references, absent verification confirmation, invalid or mismatched account PINs, and invalid opening deposits are rejected and saved as `DECLINED` `ACCOUNT_OPENING` ledger records. Successful account-opening deposits include the KYC reference in their ledger description. The CLI and web UI both display a `SANDBOX / DEMO` or `VERIFIED` classification on account and ledger views.
 
-The C binary account format was versioned when `is_demo` was added. If `accounts.dat` is from the earlier format, the C program reports that it cannot load it rather than misclassifying old records. Back up the old files, then remove `accounts.dat` and `transactions.log` to start a fresh demo workspace.
+The C binary account format changes when account PINs are hashed. If `accounts.dat` is from an earlier format, the C program reports that it cannot load it rather than misclassifying old records. Back up the old files, then remove `accounts.dat` and `transactions.log` to start a fresh demo workspace.
 
 ## Simulation rules
 
@@ -50,10 +50,17 @@ Compile using the requested warning-clean command and run from the directory whe
 
 ```sh
 gcc -Wall -Wextra -Wpedantic -Werror bank.c -o bank
-./bank
+FINOVA_TELLER_PIN='choose-a-local-teller-pin' ./bank
 ```
 
 The C implementation stores account records in `accounts.dat` and the pipe-delimited audit ledger in `transactions.log` in its current working directory. Both files are updated as operations are committed. Keep them to resume that local sandbox; remove both to seed a fresh demo on the next launch. The C data is intentionally independent of browser local storage.
+
+Run the C tests with:
+
+```sh
+gcc -Wall -Wextra -Wpedantic -Werror tests/test_bank.c -o /tmp/test_bank
+/tmp/test_bank
+```
 
 ## Static website / GitHub Pages
 

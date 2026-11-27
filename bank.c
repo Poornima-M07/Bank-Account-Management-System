@@ -13,7 +13,9 @@
 #define PRODUCT_LENGTH 24
 #define ROUTING_LENGTH 16
 #define STATUS_LENGTH 12
-#define PIN_LENGTH 5
+#define PIN_SALT_LENGTH 16
+#define PIN_HASH_LENGTH 32
+#define PBKDF2_ITERATIONS UINT32_C(100000)
 #define TIMESTAMP_LENGTH 21
 #define REFERENCE_LENGTH 24
 #define NOTE_LENGTH 120
@@ -31,8 +33,8 @@
 #define TRANSACTIONS_FILE "transactions.log"
 #define TRANSACTIONS_TEMP "transactions.log.tmp"
 #define DATA_MAGIC_V1 UINT32_C(0x42414E4B)
-#define DATA_MAGIC UINT32_C(0x42414E32)
-#define TELLER_PIN "0000"
+#define DATA_MAGIC_V2 UINT32_C(0x42414E32)
+#define DATA_MAGIC UINT32_C(0x42414E33)
 
 typedef struct {
     int number;
@@ -40,7 +42,8 @@ typedef struct {
     char product[PRODUCT_LENGTH];
     char routing[ROUTING_LENGTH];
     char status[STATUS_LENGTH];
-    char pin[PIN_LENGTH];
+    unsigned char pin_salt[PIN_SALT_LENGTH];
+    unsigned char pin_hash[PIN_HASH_LENGTH];
     int failed_pin_attempts;
     int locked;
     int closed;
@@ -71,6 +74,269 @@ static Account accounts[MAX_ACCOUNTS];
 static Transaction transactions[MAX_TRANSACTIONS];
 static size_t account_count;
 static size_t transaction_count;
+
+#ifdef BANK_TEST
+static int test_save_call_count;
+static int test_fail_save_call;
+#endif
+
+typedef struct {
+    uint32_t state[8];
+    uint64_t bit_count;
+    unsigned char buffer[64];
+    size_t buffer_length;
+} Sha256Context;
+
+static uint32_t rotate_right(uint32_t value, unsigned int bits)
+{
+    return (value >> bits) | (value << (32U - bits));
+}
+
+static void sha256_transform(Sha256Context *context,
+                             const unsigned char block[64])
+{
+    static const uint32_t constants[64] = {
+        UINT32_C(0x428a2f98), UINT32_C(0x71374491), UINT32_C(0xb5c0fbcf),
+        UINT32_C(0xe9b5dba5), UINT32_C(0x3956c25b), UINT32_C(0x59f111f1),
+        UINT32_C(0x923f82a4), UINT32_C(0xab1c5ed5), UINT32_C(0xd807aa98),
+        UINT32_C(0x12835b01), UINT32_C(0x243185be), UINT32_C(0x550c7dc3),
+        UINT32_C(0x72be5d74), UINT32_C(0x80deb1fe), UINT32_C(0x9bdc06a7),
+        UINT32_C(0xc19bf174), UINT32_C(0xe49b69c1), UINT32_C(0xefbe4786),
+        UINT32_C(0x0fc19dc6), UINT32_C(0x240ca1cc), UINT32_C(0x2de92c6f),
+        UINT32_C(0x4a7484aa), UINT32_C(0x5cb0a9dc), UINT32_C(0x76f988da),
+        UINT32_C(0x983e5152), UINT32_C(0xa831c66d), UINT32_C(0xb00327c8),
+        UINT32_C(0xbf597fc7), UINT32_C(0xc6e00bf3), UINT32_C(0xd5a79147),
+        UINT32_C(0x06ca6351), UINT32_C(0x14292967), UINT32_C(0x27b70a85),
+        UINT32_C(0x2e1b2138), UINT32_C(0x4d2c6dfc), UINT32_C(0x53380d13),
+        UINT32_C(0x650a7354), UINT32_C(0x766a0abb), UINT32_C(0x81c2c92e),
+        UINT32_C(0x92722c85), UINT32_C(0xa2bfe8a1), UINT32_C(0xa81a664b),
+        UINT32_C(0xc24b8b70), UINT32_C(0xc76c51a3), UINT32_C(0xd192e819),
+        UINT32_C(0xd6990624), UINT32_C(0xf40e3585), UINT32_C(0x106aa070),
+        UINT32_C(0x19a4c116), UINT32_C(0x1e376c08), UINT32_C(0x2748774c),
+        UINT32_C(0x34b0bcb5), UINT32_C(0x391c0cb3), UINT32_C(0x4ed8aa4a),
+        UINT32_C(0x5b9cca4f), UINT32_C(0x682e6ff3), UINT32_C(0x748f82ee),
+        UINT32_C(0x78a5636f), UINT32_C(0x84c87814), UINT32_C(0x8cc70208),
+        UINT32_C(0x90befffa), UINT32_C(0xa4506ceb), UINT32_C(0xbef9a3f7),
+        UINT32_C(0xc67178f2)
+    };
+    uint32_t words[64];
+    uint32_t a, b, c, d, e, f, g, h;
+    size_t index;
+
+    for (index = 0; index < 16; ++index) {
+        size_t offset = index * 4;
+
+        words[index] = ((uint32_t)block[offset] << 24) |
+                       ((uint32_t)block[offset + 1] << 16) |
+                       ((uint32_t)block[offset + 2] << 8) |
+                       (uint32_t)block[offset + 3];
+    }
+    for (index = 16; index < 64; ++index) {
+        uint32_t s0 = rotate_right(words[index - 15], 7) ^
+                      rotate_right(words[index - 15], 18) ^
+                      (words[index - 15] >> 3);
+        uint32_t s1 = rotate_right(words[index - 2], 17) ^
+                      rotate_right(words[index - 2], 19) ^
+                      (words[index - 2] >> 10);
+
+        words[index] = words[index - 16] + s0 + words[index - 7] + s1;
+    }
+    a = context->state[0];
+    b = context->state[1];
+    c = context->state[2];
+    d = context->state[3];
+    e = context->state[4];
+    f = context->state[5];
+    g = context->state[6];
+    h = context->state[7];
+    for (index = 0; index < 64; ++index) {
+        uint32_t sum1 = rotate_right(e, 6) ^ rotate_right(e, 11) ^
+                        rotate_right(e, 25);
+        uint32_t choose = (e & f) ^ (~e & g);
+        uint32_t temporary1 = h + sum1 + choose + constants[index] + words[index];
+        uint32_t sum0 = rotate_right(a, 2) ^ rotate_right(a, 13) ^
+                        rotate_right(a, 22);
+        uint32_t majority = (a & b) ^ (a & c) ^ (b & c);
+        uint32_t temporary2 = sum0 + majority;
+
+        h = g;
+        g = f;
+        f = e;
+        e = d + temporary1;
+        d = c;
+        c = b;
+        b = a;
+        a = temporary1 + temporary2;
+    }
+    context->state[0] += a;
+    context->state[1] += b;
+    context->state[2] += c;
+    context->state[3] += d;
+    context->state[4] += e;
+    context->state[5] += f;
+    context->state[6] += g;
+    context->state[7] += h;
+}
+
+static void sha256_init(Sha256Context *context)
+{
+    static const uint32_t initial_state[8] = {
+        UINT32_C(0x6a09e667), UINT32_C(0xbb67ae85), UINT32_C(0x3c6ef372),
+        UINT32_C(0xa54ff53a), UINT32_C(0x510e527f), UINT32_C(0x9b05688c),
+        UINT32_C(0x1f83d9ab), UINT32_C(0x5be0cd19)
+    };
+
+    memcpy(context->state, initial_state, sizeof(initial_state));
+    context->bit_count = 0;
+    context->buffer_length = 0;
+}
+
+static void sha256_update(Sha256Context *context,
+                          const unsigned char *data, size_t length)
+{
+    context->bit_count += (uint64_t)length * 8;
+    while (length > 0) {
+        size_t available = sizeof(context->buffer) - context->buffer_length;
+        size_t amount = length < available ? length : available;
+
+        memcpy(context->buffer + context->buffer_length, data, amount);
+        context->buffer_length += amount;
+        data += amount;
+        length -= amount;
+        if (context->buffer_length == sizeof(context->buffer)) {
+            sha256_transform(context, context->buffer);
+            context->buffer_length = 0;
+        }
+    }
+}
+
+static void sha256_final(Sha256Context *context, unsigned char digest[32])
+{
+    uint64_t bit_count = context->bit_count;
+    unsigned char padding[64] = {0x80};
+    unsigned char length_bytes[8];
+    size_t padding_length = context->buffer_length < 56
+        ? 56 - context->buffer_length
+        : 120 - context->buffer_length;
+    size_t index;
+
+    for (index = 0; index < sizeof(length_bytes); ++index) {
+        length_bytes[sizeof(length_bytes) - index - 1] =
+            (unsigned char)(bit_count >> (index * 8));
+    }
+    sha256_update(context, padding, padding_length);
+    sha256_update(context, length_bytes, sizeof(length_bytes));
+    for (index = 0; index < 8; ++index) {
+        digest[index * 4] = (unsigned char)(context->state[index] >> 24);
+        digest[index * 4 + 1] = (unsigned char)(context->state[index] >> 16);
+        digest[index * 4 + 2] = (unsigned char)(context->state[index] >> 8);
+        digest[index * 4 + 3] = (unsigned char)context->state[index];
+    }
+}
+
+static void hmac_sha256(const unsigned char *key, size_t key_length,
+                        const unsigned char *message, size_t message_length,
+                        unsigned char digest[32])
+{
+    unsigned char key_block[64] = {0};
+    unsigned char inner_digest[32];
+    unsigned char pad[64];
+    Sha256Context context;
+    size_t index;
+
+    if (key_length > sizeof(key_block)) {
+        sha256_init(&context);
+        sha256_update(&context, key, key_length);
+        sha256_final(&context, key_block);
+    } else {
+        memcpy(key_block, key, key_length);
+    }
+    for (index = 0; index < sizeof(pad); ++index) {
+        pad[index] = key_block[index] ^ 0x36U;
+    }
+    sha256_init(&context);
+    sha256_update(&context, pad, sizeof(pad));
+    sha256_update(&context, message, message_length);
+    sha256_final(&context, inner_digest);
+    for (index = 0; index < sizeof(pad); ++index) {
+        pad[index] = key_block[index] ^ 0x5cU;
+    }
+    sha256_init(&context);
+    sha256_update(&context, pad, sizeof(pad));
+    sha256_update(&context, inner_digest, sizeof(inner_digest));
+    sha256_final(&context, digest);
+}
+
+static int pbkdf2_sha256(const unsigned char *password, size_t password_length,
+                         const unsigned char *salt, size_t salt_length,
+                         uint32_t iterations, unsigned char derived_key[32])
+{
+    unsigned char block[4] = {0, 0, 0, 1};
+    unsigned char u[32];
+    unsigned char accumulator[32];
+    unsigned char message[PIN_SALT_LENGTH + sizeof(block)];
+    uint32_t iteration;
+    size_t index;
+
+    if (salt_length > PIN_SALT_LENGTH || iterations == 0) {
+        return 0;
+    }
+    memcpy(message, salt, salt_length);
+    memcpy(message + salt_length, block, sizeof(block));
+    hmac_sha256(password, password_length, message, salt_length + sizeof(block), u);
+    memcpy(accumulator, u, sizeof(accumulator));
+    for (iteration = 1; iteration < iterations; ++iteration) {
+        hmac_sha256(password, password_length, u, sizeof(u), u);
+        for (index = 0; index < sizeof(accumulator); ++index) {
+            accumulator[index] ^= u[index];
+        }
+    }
+    memcpy(derived_key, accumulator, sizeof(accumulator));
+    return 1;
+}
+
+static int random_bytes(unsigned char *buffer, size_t length)
+{
+    FILE *source = fopen("/dev/urandom", "rb");
+    int success;
+
+    if (source == NULL) {
+        return 0;
+    }
+    success = fread(buffer, 1, length, source) == length;
+    if (fclose(source) != 0) {
+        success = 0;
+    }
+    return success;
+}
+
+static int hash_pin(const char *pin, unsigned char salt[PIN_SALT_LENGTH],
+                    unsigned char hash[PIN_HASH_LENGTH])
+{
+    if (!random_bytes(salt, PIN_SALT_LENGTH)) {
+        return 0;
+    }
+    return pbkdf2_sha256((const unsigned char *)pin, strlen(pin), salt,
+                         PIN_SALT_LENGTH, PBKDF2_ITERATIONS, hash);
+}
+
+static int pin_matches(const char *pin,
+                       const unsigned char salt[PIN_SALT_LENGTH],
+                       const unsigned char expected[PIN_HASH_LENGTH])
+{
+    unsigned char actual[PIN_HASH_LENGTH];
+    unsigned char difference = 0;
+    size_t index;
+
+    if (!pbkdf2_sha256((const unsigned char *)pin, strlen(pin), salt,
+                       PIN_SALT_LENGTH, PBKDF2_ITERATIONS, actual)) {
+        return 0;
+    }
+    for (index = 0; index < sizeof(actual); ++index) {
+        difference |= actual[index] ^ expected[index];
+    }
+    return difference == 0;
+}
 
 static int read_line(const char *prompt, char *buffer, size_t size)
 {
@@ -393,8 +659,15 @@ static int write_transactions(FILE *file)
     return 1;
 }
 
+/* Protect these unencrypted data files with OS/filesystem encryption at rest. */
 static int save_data(void)
 {
+#ifdef BANK_TEST
+    ++test_save_call_count;
+    if (test_fail_save_call == test_save_call_count) {
+        return 0;
+    }
+#endif
     FILE *account_file = fopen(ACCOUNTS_TEMP, "wb");
     FILE *transaction_file = NULL;
     DataHeader header = {
@@ -575,7 +848,7 @@ static int load_data(void)
         (void)fclose(file);
         return 0;
     }
-    if (header.magic == DATA_MAGIC_V1) {
+    if (header.magic == DATA_MAGIC_V1 || header.magic == DATA_MAGIC_V2) {
         fprintf(stderr, "%s uses the previous account format. Back up and remove "
                         "%s and %s to initialize a fresh demo workspace.\n",
                 ACCOUNTS_FILE, ACCOUNTS_FILE, TRANSACTIONS_FILE);
@@ -612,8 +885,7 @@ static int load_data(void)
             account->failed_pin_attempts < 0 ||
             account->failed_pin_attempts > 3 ||
             (account->is_demo != 0 && account->is_demo != 1) ||
-            memchr(account->name, '\0', sizeof(account->name)) == NULL ||
-            memchr(account->pin, '\0', sizeof(account->pin)) == NULL) {
+            memchr(account->name, '\0', sizeof(account->name)) == NULL) {
             fprintf(stderr, "%s contains an invalid account record.\n",
                     ACCOUNTS_FILE);
             return 0;
@@ -729,7 +1001,7 @@ static int verify_pin(Account *account, const char *action)
         return 0;
     }
     if (strlen(entered) != 4 || strspn(entered, "0123456789") != 4 ||
-        strcmp(entered, account->pin) != 0) {
+        !pin_matches(entered, account->pin_salt, account->pin_hash)) {
         ++account->failed_pin_attempts;
         if (account->failed_pin_attempts >= 3) {
             account->locked = 1;
@@ -1162,6 +1434,7 @@ static int record_opening_decline(int account_number, const char *reason)
 
 static void create_account(void)
 {
+    const char *teller_pin_setting = getenv("FINOVA_TELLER_PIN");
     char name[NAME_LENGTH];
     char product[PRODUCT_LENGTH];
     char pin[32];
@@ -1178,6 +1451,10 @@ static void create_account(void)
     Account account;
     size_t original_count = transaction_count;
 
+    if (teller_pin_setting == NULL || teller_pin_setting[0] == '\0') {
+        fprintf(stderr, "Account opening disabled: FINOVA_TELLER_PIN is not set.\n");
+        return;
+    }
     if (account_count >= MAX_ACCOUNTS) {
         fprintf(stderr, "The account list is full.\n");
         return;
@@ -1216,7 +1493,7 @@ static void create_account(void)
         if (result <= 0) {
             return;
         }
-        if (strcmp(teller_pin, TELLER_PIN) == 0) {
+        if (strcmp(teller_pin, teller_pin_setting) == 0) {
             break;
         }
         fprintf(stderr, "Incorrect teller PIN (%d of 3 attempts).\n", attempt);
@@ -1288,7 +1565,10 @@ static void create_account(void)
     copy_text(account.product, sizeof(account.product), product);
     (void)snprintf(account.routing, sizeof(account.routing), "HARB%07d", number % 10000000);
     (void)snprintf(account.status, sizeof(account.status), "ACTIVE");
-    memcpy(account.pin, pin, sizeof(account.pin));
+    if (!hash_pin(pin, account.pin_salt, account.pin_hash)) {
+        fprintf(stderr, "Could not generate a secure salt for the account PIN.\n");
+        return;
+    }
     account.balance_cents = opening_balance;
     account.is_demo = 0;
     accounts[account_count++] = account;
@@ -1441,7 +1721,10 @@ static int load_demo(void)
     copy_text(accounts[0].product, sizeof(accounts[0].product), "Checking");
     copy_text(accounts[0].routing, sizeof(accounts[0].routing), "HARB0001001");
     copy_text(accounts[0].status, sizeof(accounts[0].status), "ACTIVE");
-    copy_text(accounts[0].pin, sizeof(accounts[0].pin), "1234");
+    if (!hash_pin("1234", accounts[0].pin_salt, accounts[0].pin_hash)) {
+        fprintf(stderr, "Could not generate a secure salt for the demo PINs.\n");
+        return 0;
+    }
     accounts[0].balance_cents = DEMO_CHECKING_BALANCE;
     accounts[0].is_demo = 1;
 
@@ -1450,7 +1733,10 @@ static int load_demo(void)
     copy_text(accounts[1].product, sizeof(accounts[1].product), "Savings");
     copy_text(accounts[1].routing, sizeof(accounts[1].routing), "HARB0002002");
     copy_text(accounts[1].status, sizeof(accounts[1].status), "ACTIVE");
-    copy_text(accounts[1].pin, sizeof(accounts[1].pin), "2468");
+    if (!hash_pin("2468", accounts[1].pin_salt, accounts[1].pin_hash)) {
+        fprintf(stderr, "Could not generate a secure salt for the demo PINs.\n");
+        return 0;
+    }
     accounts[1].balance_cents = DEMO_SAVINGS_BALANCE;
     accounts[1].is_demo = 1;
 
@@ -1459,7 +1745,10 @@ static int load_demo(void)
     copy_text(accounts[2].product, sizeof(accounts[2].product), "Business Reserve");
     copy_text(accounts[2].routing, sizeof(accounts[2].routing), "HARB0003003");
     copy_text(accounts[2].status, sizeof(accounts[2].status), "FROZEN");
-    copy_text(accounts[2].pin, sizeof(accounts[2].pin), "9999");
+    if (!hash_pin("9999", accounts[2].pin_salt, accounts[2].pin_hash)) {
+        fprintf(stderr, "Could not generate a secure salt for the demo PINs.\n");
+        return 0;
+    }
     accounts[2].balance_cents = DEMO_RESERVE_BALANCE;
     accounts[2].is_demo = 1;
 
