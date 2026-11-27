@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#102a43">
+  <title>Finova | Bank account manager</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#" aria-label="Finova bank account manager home">
+      <span class="brand-copy"><span class="brand-name">Finova</span><span class="brand-subtitle">bank account manager</span></span>
+    </a>
+    <span class="secure-label"><span class="secure-dot"></span> Static banking sandbox</span>
+  </header>
+
+  <main class="page">
+    <section class="intro">
+      <div>
+        <p class="eyebrow">CORE BANKING SIMULATION</p>
+        <h1>Account management</h1>
+        <p class="intro-copy">Explore account servicing, guarded transactions, and a traceable ledger using local test data.</p>
+      </div>
+      <div class="workspace-actions">
+        <button id="load-demo" class="button button-outline" type="button">Load Demo / Sandbox Accounts</button>
+        <button id="reset-workspace" class="button button-danger" type="button">Reset workspace</button>
+      </div>
+    </section>
+
+    <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+    <div class="demo-banner">
+      <span class="demo-icon" aria-hidden="true">i</span>
+      <p><strong>Sandbox only.</strong> Three demo accounts are loaded automatically. Test PINs: Ram D <code>1234</code>, Murali K <code>2468</code>, Meera R <code>9999</code>. No real money or banking network is involved.</p>
+    </div>
+
+    <section class="summary-grid" aria-label="Workspace overview">
+      <article class="summary-card">
+        <div class="summary-top"><span class="summary-icon accounts-icon" aria-hidden="true">▤</span><span class="summary-label">TOTAL ACCOUNTS</span></div>
+        <p id="account-count" class="summary-value">0</p>
+        <p class="summary-caption">Open sandbox accounts</p>
+      </article>
+      <article class="summary-card">
+        <div class="summary-top"><span class="summary-icon balance-icon" aria-hidden="true">₹</span><span class="summary-label">COMBINED BALANCE</span></div>
+        <p id="combined-balance" class="summary-value">₹5,20,00,000.00</p>
+        <p class="summary-caption">Across all open accounts</p>
+      </article>
+      <article class="summary-card">
+        <div class="summary-top"><span class="summary-icon activity-icon" aria-hidden="true">↗</span><span class="summary-label">LEDGER ENTRIES</span></div>
+        <p id="transaction-count" class="summary-value">0</p>
+        <p class="summary-caption">Completed and declined events</p>
+      </article>
+    </section>
+
+    <section class="workspace-grid">
+      <div class="main-column">
+        <section class="panel accounts-panel">
+          <div class="panel-heading">
+            <div><p class="eyebrow">ACCOUNT REGISTER</p><h2>Accounts</h2></div>
+            <span id="account-count-badge" class="count-badge">0 accounts</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>ACCOUNT</th><th>HOLDER / PRODUCT</th><th>ROUTING</th><th>STATUS</th><th>VERIFICATION</th><th class="amount-cell">AVAILABLE BALANCE</th><th></th></tr>
+              </thead>
+              <tbody id="accounts-body"></tbody>
+            </table>
+            <div id="accounts-empty" class="empty-state" hidden><span class="empty-icon" aria-hidden="true">▤</span><strong>No accounts</strong><span>Load the demo workspace or open a new account.</span></div>
+          </div>
+        </section>
+
+        <section class="panel transactions-panel">
+          <div class="panel-heading ledger-heading">
+            <div><p class="eyebrow">AUDIT TRAIL</p><h2>Transaction ledger</h2></div>
+            <button id="download-csv" class="button button-outline button-small" type="button">Download CSV statement</button>
+          </div>
+          <div class="filters">
+            <label>Search<input id="filter-search" type="search" placeholder="Reference, note, account…"></label>
+            <label>Account<select id="filter-account"><option value="">All accounts</option></select></label>
+            <label>Type<select id="filter-type">
+              <option value="">All types</option>
+              <option>DEPOSIT</option><option>WITHDRAWAL</option><option>TRANSFER_OUT</option>
+              <option>TRANSFER_IN</option><option>ACCOUNT_OPENED</option><option>ACCOUNT_FROZEN</option>
+              <option>ACCOUNT_UNFROZEN</option><option>ACCOUNT_CLOSED</option><option>ACCOUNT_STATUS</option>
+              <option>ACCOUNT_OPENING</option>
+            </select></label>
+            <label>Status<select id="filter-status"><option value="">All statuses</option><option>COMPLETED</option><option>DECLINED</option></select></label>
+          </div>
+          <div class="table-wrap ledger-wrap">
+            <table>
+              <thead>
+                <tr><th>REFERENCE / TYPE</th><th>ACCOUNT</th><th>TIMESTAMP (UTC)</th><th>DESCRIPTION / REASON</th><th>STATUS</th><th class="amount-cell">AMOUNT</th><th class="amount-cell">BALANCE AFTER</th></tr>
+              </thead>
+              <tbody id="transactions-body"></tbody>
+            </table>
+            <div id="transactions-empty" class="empty-state" hidden><span class="empty-icon" aria-hidden="true">↗</span><strong>No matching ledger entries</strong><span>Change the filters or make a transaction.</span></div>
+          </div>
+          <p id="ledger-count" class="ledger-count"></p>
+        </section>
+      </div>
+
+      <aside class="side-column" aria-label="Banking operations">
+        <section class="panel action-panel">
+          <div class="panel-heading compact-heading">
+            <div><p class="eyebrow">ACCOUNT OPENING</p><h2>Create account</h2></div>
+            <span class="heading-mark" aria-hidden="true">+</span>
+          </div>
+          <form id="create-form" class="form-stack" novalidate>
+            <label for="holder-name">Account holder</label>
+            <input id="holder-name" type="text" maxlength="99" autocomplete="name" placeholder="e.g. Ram D" required>
+            <label for="account-product">Account type</label>
+            <select id="account-product" required><option value="Savings">Savings</option><option value="Checking">Checking</option></select>
+            <label for="teller-pin">Teller / sandbox operator PIN <span class="field-hint">Demo: 0000</span></label>
+            <input id="teller-pin" type="password" inputmode="numeric" autocomplete="off" placeholder="Operator authorization PIN" required>
+            <label for="kyc-reference">Verification / ID reference</label>
+            <input id="kyc-reference" type="text" maxlength="20" autocomplete="off" placeholder="e.g. KYC-1234" required>
+            <label class="verification-confirm">
+              <input id="verification-confirmed" type="checkbox">
+              Applicant details / ID were reviewed and verified
+            </label>
+            <label for="account-pin">4-digit security PIN</label>
+            <input id="account-pin" type="password" inputmode="numeric" pattern="[0-9]{4}" autocomplete="new-password" placeholder="••••" required>
+            <label for="account-pin-confirmation">Confirm 4-digit security PIN</label>
+            <input id="account-pin-confirmation" type="password" inputmode="numeric" pattern="[0-9]{4}" autocomplete="new-password" placeholder="Enter PIN again" required>
+            <label for="opening-deposit">Opening deposit <span class="field-hint">₹25.00–₹10,000.00</span></label>
+            <div class="amount-input"><span aria-hidden="true">₹</span><input id="opening-deposit" type="number" min="25" max="10000" step="0.01" placeholder="25.00" required></div>
+            <button class="button button-primary" type="submit">Open account <span aria-hidden="true">→</span></button>
+          </form>
+        </section>
+
+        <section class="panel action-panel">
+          <div class="panel-heading compact-heading">
+            <div><p class="eyebrow">CASH OPERATIONS</p><h2>Deposit or withdraw</h2></div>
+            <span class="heading-mark money-mark" aria-hidden="true">₹</span>
+          </div>
+          <form id="money-form" class="form-stack" novalidate>
+            <label for="money-account">Account</label><select id="money-account" required><option value="">Select an account</option></select>
+            <label for="money-amount">Amount <span class="field-hint">₹1–₹10,000</span></label>
+            <div class="amount-input"><span aria-hidden="true">₹</span><input id="money-amount" type="number" min="1" max="10000" step="0.01" placeholder="0.00" required></div>
+            <label for="money-note">Note <span class="field-hint">Optional</span></label><input id="money-note" type="text" maxlength="119" placeholder="e.g. Payroll">
+            <label for="money-pin">PIN <span class="field-hint">Withdrawals only</span></label><input id="money-pin" type="password" inputmode="numeric" pattern="[0-9]{4}" autocomplete="off" placeholder="4 digits">
+            <div class="button-row"><button id="deposit-button" class="button button-primary" type="button">Deposit</button><button id="withdraw-button" class="button button-secondary" type="button">Withdraw</button></div>
+          </form>
+        </section>
+
+        <section class="panel action-panel">
+          <div class="panel-heading compact-heading">
+            <div><p class="eyebrow">INTERNAL PAYMENTS</p><h2>Transfer funds</h2></div>
+            <span class="heading-mark transfer-mark" aria-hidden="true">↗</span>
+          </div>
+          <form id="transfer-form" class="form-stack" novalidate>
+            <label for="transfer-from">From account</label><select id="transfer-from" required><option value="">Select sender</option></select>
+            <label for="transfer-to">To account</label><select id="transfer-to" required><option value="">Select recipient</option></select>
+            <label for="transfer-amount">Amount <span class="field-hint">₹1–₹10,000</span></label>
+            <div class="amount-input"><span aria-hidden="true">₹</span><input id="transfer-amount" type="number" min="1" max="10000" step="0.01" placeholder="0.00" required></div>
+            <label for="transfer-note">Note <span class="field-hint">Optional</span></label><input id="transfer-note" type="text" maxlength="119" placeholder="e.g. Monthly savings">
+            <label for="transfer-pin">Sender PIN</label><input id="transfer-pin" type="password" inputmode="numeric" autocomplete="off" placeholder="4 digits">
+            <button class="button button-primary" type="submit">Review &amp; transfer</button>
+          </form>
+        </section>
+
+        <section class="panel action-panel">
+          <div class="panel-heading compact-heading">
+            <div><p class="eyebrow">ACCOUNT SERVICING</p><h2>Manage account status</h2></div>
+            <span class="heading-mark status-mark" aria-hidden="true">◉</span>
+          </div>
+          <form id="status-form" class="form-stack">
+            <label for="status-account">Account</label><select id="status-account" required><option value="">Select an account</option></select>
+            <label for="status-pin">4-digit PIN</label><input id="status-pin" type="password" inputmode="numeric" pattern="[0-9]{4}" autocomplete="off" placeholder="Required to freeze or unfreeze">
+            <div class="button-row"><button id="toggle-status" class="button button-secondary" type="button">Freeze / unfreeze</button><button id="close-account" class="button button-danger" type="button">Close account</button></div>
+          </form>
+        </section>
+
+        <section class="panel balance-panel">
+          <p class="eyebrow">QUICK LOOKUP</p><h2>Check a balance</h2>
+          <form id="balance-form" class="form-stack">
+            <label for="balance-account">Account</label><select id="balance-account" required><option value="">Select an account</option></select>
+            <button class="button button-outline" type="submit">Show balance</button>
+          </form>
+          <p id="balance-result" class="balance-result" aria-live="polite"></p>
+        </section>
+        <p class="local-note"><span aria-hidden="true">i</span> Demo records are saved only in this browser. PINs and balances are not suitable for real banking.</p>
+      </aside>
+    </section>
+    <footer>Finova bank account manager <span>•</span> Static files only <span>•</span> No real financial services</footer>
+  </main>
+</body>
+</html>
