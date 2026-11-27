@@ -1,7 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #define BANK_TEST
 #define main bank_program_main
-#include "../bank.c"
+#include "bank.c"
 #undef main
 
 #include <unistd.h>
