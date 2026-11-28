@@ -55,13 +55,6 @@ gcc -Wall -Wextra -Wpedantic -Werror bank.c -o bank
 
 The C implementation stores account records in `accounts.dat` and the pipe-delimited audit ledger in `transactions.log` in its current working directory. Both files are updated as operations are committed. Keep them to resume that local sandbox; remove both to seed a fresh demo on the next launch. The C data is intentionally independent of browser local storage.
 
-## Static website / GitHub Pages
+## Website
 
-The site uses only the checked-in `index.html`, `style.css`, and `app.js`; there is no server, build step, package manager, API, or external dependency. Open `index.html` directly for local use, or publish the repository as a static GitHub Pages site:
-
-1. Push these files to the repository's default branch.
-2. In GitHub, open **Settings → Pages**.
-3. Under **Build and deployment**, choose **Deploy from a branch**, select the default branch and `/ (root)`, then save.
-4. Open the published Pages URL. Demo account records are initialized in that browser's local storage and remain local to it.
-
-The site can be hosted on GitHub Pages because it is entirely static. It is not a real online banking service.
+https://finova.awesomee.workers.dev
