@@ -83,7 +83,7 @@
               <option value="">All types</option>
               <option>DEPOSIT</option><option>WITHDRAWAL</option><option>TRANSFER_OUT</option>
               <option>TRANSFER_IN</option><option>ACCOUNT_OPENED</option><option>ACCOUNT_FROZEN</option>
-              <option>ACCOUNT_UNFROZEN</option><option>ACCOUNT_CLOSED</option><option>ACCOUNT_STATUS</option>
+              <option>ACCOUNT_UNFROZEN</option><option>ACCOUNT_CLOSED</option><option>ACCOUNT_UNLOCKED</option><option>ACCOUNT_STATUS</option>
               <option>ACCOUNT_OPENING</option>
             </select></label>
             <label>Status<select id="filter-status"><option value="">All statuses</option><option>COMPLETED</option><option>DECLINED</option></select></label>
@@ -169,7 +169,7 @@
           <form id="status-form" class="form-stack">
             <label for="status-account">Account</label><select id="status-account" required><option value="">Select an account</option></select>
             <label for="status-pin">4-digit PIN</label><input id="status-pin" type="password" inputmode="numeric" pattern="[0-9]{4}" autocomplete="off" placeholder="Required to freeze or unfreeze">
-            <div class="button-row"><button id="toggle-status" class="button button-secondary" type="button">Freeze / unfreeze</button><button id="close-account" class="button button-danger" type="button">Close account</button></div>
+            <div class="button-row"><button id="toggle-status" class="button button-secondary" type="button">Freeze / unfreeze</button><button id="close-account" class="button button-danger" type="button">Close account</button><button id="unlock-account" class="button button-secondary" type="button">Unlock account</button></div>
           </form>
         </section>
 

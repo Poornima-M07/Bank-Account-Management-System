@@ -6,6 +6,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#ifdef _WIN32
+#include <conio.h>
+#else
+#include <termios.h>
+#include <unistd.h>
+#endif
 
 #define MAX_ACCOUNTS 1000
 #define MAX_TRANSACTIONS 100000
@@ -74,6 +80,7 @@ static Account accounts[MAX_ACCOUNTS];
 static Transaction transactions[MAX_TRANSACTIONS];
 static size_t account_count;
 static size_t transaction_count;
+static int teller_pin_failed_attempts;
 
 #ifdef BANK_TEST
 static int test_save_call_count;
@@ -336,6 +343,68 @@ static int pin_matches(const char *pin,
         difference |= actual[index] ^ expected[index];
     }
     return difference == 0;
+}
+
+static int read_line(const char *prompt, char *buffer, size_t size);
+
+static int read_secret_line(const char *prompt, char *buffer, size_t size)
+{
+#ifdef _WIN32
+    size_t length = 0;
+
+    printf("%s", prompt);
+    for (;;) {
+        int character = _getch();
+
+        if (character == '\r' || character == '\n') {
+            buffer[length] = '\0';
+            putchar('\n');
+            return length > 0 ? (int)length : 0;
+        }
+        if (character == '\b') {
+            if (length > 0) {
+                --length;
+            }
+        } else if (character >= 32 && character <= 126 && length + 1 < size) {
+            buffer[length++] = (char)character;
+        }
+    }
+#else
+    struct termios original;
+    struct termios hidden;
+    int echo_was_available = tcgetattr(STDIN_FILENO, &original) == 0;
+    int result;
+
+    printf("%s", prompt);
+    fflush(stdout);
+    if (echo_was_available) {
+        hidden = original;
+        hidden.c_lflag &= (tcflag_t)~ECHO;
+        (void)tcsetattr(STDIN_FILENO, TCSAFLUSH, &hidden);
+    }
+    result = read_line("", buffer, size);
+    if (echo_was_available) {
+        (void)tcsetattr(STDIN_FILENO, TCSANOW, &original);
+    }
+    putchar('\n');
+    return result;
+#endif
+}
+
+static int constant_time_string_compare(const char *left, const char *right)
+{
+    size_t left_length = strlen(left);
+    size_t right_length = strlen(right);
+    size_t longer = left_length > right_length ? left_length : right_length;
+    size_t index;
+    unsigned char difference = (unsigned char)(left_length != right_length);
+
+    for (index = 0; index < longer; ++index) {
+        unsigned char left_byte = index < left_length ? (unsigned char)left[index] : 0;
+        unsigned char right_byte = index < right_length ? (unsigned char)right[index] : 0;
+        difference |= left_byte ^ right_byte;
+    }
+    return (int)difference;
 }
 
 static int read_line(const char *prompt, char *buffer, size_t size)
@@ -996,7 +1065,7 @@ static int verify_pin(Account *account, const char *action)
         (void)snprintf(reason, sizeof(reason), "Account locked after 3 failed PIN attempts");
         return record_decline(account, action, 0, "PIN verification", reason) ? 0 : -1;
     }
-    result = read_line("4-digit PIN: ", entered, sizeof(entered));
+    result = read_secret_line("4-digit PIN: ", entered, sizeof(entered));
     if (result <= 0) {
         return 0;
     }
@@ -1303,6 +1372,9 @@ static void check_balance(void)
     if (!prompt_account("Account number: ", &account)) {
         return;
     }
+    if (verify_pin(account, "BALANCE_INQUIRY") <= 0) {
+        return;
+    }
     format_money(account->balance_cents, balance, sizeof(balance));
     printf("Account %d (%s, %s): %s | %s\n", account->number, account->name,
            account->status, balance, account->routing);
@@ -1357,6 +1429,9 @@ static void close_account(void)
     size_t original_count;
 
     if (!prompt_account("Account number: ", &account)) {
+        return;
+    }
+    if (verify_pin(account, "ACCOUNT_CLOSED") <= 0) {
         return;
     }
     if (account->balance_cents != 0) {
@@ -1487,21 +1562,27 @@ static void create_account(void)
         fprintf(stderr, "No account numbers remain.\n");
         return;
     }
+    if (teller_pin_failed_attempts >= 3) {
+        fprintf(stderr, "Teller authorization is rejected after 3 failures until the program restarts.\n");
+        return;
+    }
     for (attempt = 1; attempt <= 3; ++attempt) {
-        result = read_line("Teller / sandbox operator PIN: ", teller_pin,
-                           sizeof(teller_pin));
+        result = read_secret_line("Teller / sandbox operator PIN: ", teller_pin,
+                                  sizeof(teller_pin));
         if (result <= 0) {
             return;
         }
-        if (strcmp(teller_pin, teller_pin_setting) == 0) {
+        if (constant_time_string_compare(teller_pin, teller_pin_setting) == 0) {
+            teller_pin_failed_attempts = 0;
             break;
         }
-        fprintf(stderr, "Incorrect teller PIN (%d of 3 attempts).\n", attempt);
+        ++teller_pin_failed_attempts;
+        fprintf(stderr, "Incorrect teller PIN (%d of 3 attempts).\n", teller_pin_failed_attempts);
         if (!record_opening_decline(number, "Invalid teller authorization PIN")) {
             return;
         }
     }
-    if (attempt > 3) {
+    if (teller_pin_failed_attempts >= 3) {
         fprintf(stderr, "Account opening rejected after 3 teller PIN failures.\n");
         return;
     }
@@ -1531,7 +1612,7 @@ static void create_account(void)
         return;
     }
 
-    result = read_line("4-digit security PIN: ", pin, sizeof(pin));
+    result = read_secret_line("4-digit security PIN: ", pin, sizeof(pin));
     if (result <= 0) {
         return;
     }
@@ -1540,8 +1621,8 @@ static void create_account(void)
         fprintf(stderr, "Account opening rejected: PIN must contain exactly four digits.\n");
         return;
     }
-    result = read_line("Confirm 4-digit security PIN: ", pin_confirmation,
-                       sizeof(pin_confirmation));
+    result = read_secret_line("Confirm 4-digit security PIN: ", pin_confirmation,
+                              sizeof(pin_confirmation));
     if (result <= 0) {
         return;
     }
@@ -1587,28 +1668,31 @@ static void create_account(void)
 
 static void display_accounts(void)
 {
+    const char *teller_pin_setting = getenv("FINOVA_TELLER_PIN");
+    char teller_pin[32];
     size_t index;
-    char balance[64];
 
-    long long total_cents = 0;
+    if (teller_pin_setting == NULL || teller_pin_setting[0] == '\0') {
+        fprintf(stderr, "Account listing disabled: FINOVA_TELLER_PIN is not set.\n");
+        return;
+    }
+    if (read_secret_line("Teller / sandbox operator PIN: ", teller_pin,
+                         sizeof(teller_pin)) <= 0) {
+        return;
+    }
+    if (constant_time_string_compare(teller_pin, teller_pin_setting) != 0) {
+        fprintf(stderr, "Incorrect teller PIN. Account listing denied.\n");
+        return;
+    }
 
-    puts("\nAccount | Holder | Product | Routing | Status | Verification | Balance | PIN state");
+    puts("\nAccount | Status | Product");
     for (index = 0; index < account_count; ++index) {
         const Account *account = &accounts[index];
 
-        format_money(account->balance_cents, balance, sizeof(balance));
-        printf("%d | %s | %s | %s | %s%s | %s | %s | %s\n",
-               account->number, account->name, account->product,
-               account->routing, account->status,
+        printf("%d | %s%s | %s\n", account->number, account->status,
                account->locked ? " (LOCKED)" : "",
-               account->is_demo ? "SANDBOX / DEMO" : "VERIFIED",
-               balance, account->closed ? "CLOSED" : "AVAILABLE");
-        if (!account->closed) {
-            total_cents += account->balance_cents;
-        }
+               account->product);
     }
-    format_money(total_cents, balance, sizeof(balance));
-    printf("Combined open-account balance: %s\n", balance);
 }
 
 static int matches_filter(const Transaction *transaction, const char *account_filter,
@@ -1706,10 +1790,55 @@ static void seed_transaction(int account_number, const char *reference,
     }
 }
 
+static int backup_file(const char *source_name, const char *backup_name)
+{
+    FILE *source = fopen(source_name, "rb");
+    FILE *backup;
+    unsigned char buffer[4096];
+    size_t bytes;
+    int success = 1;
+
+    if (source == NULL) {
+        return errno == ENOENT ? 1 : 0;
+    }
+    backup = fopen(backup_name, "wb");
+    if (backup == NULL) {
+        fprintf(stderr, "Could not create backup %s: %s\n", backup_name, strerror(errno));
+        (void)fclose(source);
+        return 0;
+    }
+    while ((bytes = fread(buffer, 1, sizeof(buffer), source)) > 0) {
+        if (fwrite(buffer, 1, bytes, backup) != bytes) {
+            success = 0;
+            break;
+        }
+    }
+    if (ferror(source)) {
+        success = 0;
+    }
+    if (fclose(source) != 0) {
+        success = 0;
+    }
+    if (fclose(backup) != 0) {
+        success = 0;
+    }
+    if (!success) {
+        (void)remove(backup_name);
+        fprintf(stderr, "Could not back up %s.\n", source_name);
+    }
+    return success;
+}
+
 static int load_demo(void)
 {
     char date[TIMESTAMP_LENGTH];
     size_t index;
+
+    if (!backup_file(ACCOUNTS_FILE, ACCOUNTS_FILE ".bak") ||
+        !backup_file(TRANSACTIONS_FILE, TRANSACTIONS_FILE ".bak")) {
+        fprintf(stderr, "Demo reset aborted: existing data could not be backed up.\n");
+        return 0;
+    }
 
     memset(accounts, 0, sizeof(accounts));
     memset(transactions, 0, sizeof(transactions));
@@ -1804,6 +1933,76 @@ static int load_demo(void)
     return 1;
 }
 
+static void unlock_account(void)
+{
+    const char *teller_pin_setting = getenv("FINOVA_TELLER_PIN");
+    char teller_pin[32];
+    Account *account;
+    Account original;
+    size_t original_count;
+
+    if (teller_pin_setting == NULL || teller_pin_setting[0] == '\0') {
+        fprintf(stderr, "Account unlock disabled: FINOVA_TELLER_PIN is not set.\n");
+        return;
+    }
+    if (read_secret_line("Teller / sandbox operator PIN: ", teller_pin,
+                         sizeof(teller_pin)) <= 0) {
+        return;
+    }
+    if (constant_time_string_compare(teller_pin, teller_pin_setting) != 0) {
+        fprintf(stderr, "Incorrect teller PIN. Account unlock denied.\n");
+        return;
+    }
+    if (!prompt_account("Account number: ", &account)) {
+        return;
+    }
+
+    original = *account;
+    original_count = transaction_count;
+    account->locked = 0;
+    account->failed_pin_attempts = 0;
+    if (!add_ledger_row(account->number, NULL, "ACCOUNT_UNLOCKED", 0,
+                        "Teller-authorized account unlock", "COMPLETED", "",
+                        account->balance_cents) ||
+        !save_data()) {
+        *account = original;
+        transaction_count = original_count;
+        fprintf(stderr, "Account unlock could not be saved.\n");
+        return;
+    }
+    printf("Account %d unlocked.\n", account->number);
+}
+
+static void reset_demo_from_menu(void)
+{
+    const char *teller_pin_setting = getenv("FINOVA_TELLER_PIN");
+    char teller_pin[32];
+    char confirmation[16];
+
+    if (teller_pin_setting == NULL || teller_pin_setting[0] == '\0') {
+        fprintf(stderr, "Demo reset denied: FINOVA_TELLER_PIN is not set.\n");
+        return;
+    }
+    if (read_secret_line("Teller / sandbox operator PIN: ", teller_pin,
+                         sizeof(teller_pin)) <= 0) {
+        return;
+    }
+    if (constant_time_string_compare(teller_pin, teller_pin_setting) != 0) {
+        fprintf(stderr, "Incorrect teller PIN. Demo reset denied.\n");
+        return;
+    }
+    if (read_line("Type RESET exactly to confirm: ", confirmation,
+                  sizeof(confirmation)) <= 0) {
+        fprintf(stderr, "Demo reset cancelled.\n");
+        return;
+    }
+    if (strcmp(confirmation, "RESET") != 0) {
+        fprintf(stderr, "Demo reset cancelled: confirmation did not match exactly.\n");
+        return;
+    }
+    (void)load_demo();
+}
+
 static void show_menu(void)
 {
     puts("\nCore Banking Sandbox");
@@ -1817,6 +2016,7 @@ static void show_menu(void)
     puts("8. Display / filter transaction ledger");
     puts("9. List accounts");
     puts("10. Load Demo / Sandbox Accounts (reset)");
+    puts("11. Unlock account (teller authorized)");
     puts("0. Exit");
 }
 
@@ -1843,7 +2043,7 @@ int main(void)
         }
         if (result < 0 || !parse_positive_int(input, &choice)) {
             if (strcmp(input, "0") != 0) {
-                fprintf(stderr, "Enter an option from 0 to 10.\n");
+                fprintf(stderr, "Enter an option from 0 to 11.\n");
                 continue;
             }
         }
@@ -1860,8 +2060,9 @@ int main(void)
         case 7: close_account(); break;
         case 8: display_transactions(); break;
         case 9: display_accounts(); break;
-        case 10: (void)load_demo(); break;
-        default: fprintf(stderr, "Enter an option from 0 to 10.\n"); break;
+        case 10: reset_demo_from_menu(); break;
+        case 11: unlock_account(); break;
+        default: fprintf(stderr, "Enter an option from 0 to 11.\n"); break;
         }
     }
     puts("Goodbye.");

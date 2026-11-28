@@ -1,7 +1,9 @@
 "use strict";
 
 const STORAGE_KEY = "harbor-core-banking-sandbox-v3";
-const TELLER_PIN = "0000";
+// Client-side sandbox convenience only; this hash is not a secure server-side teller credential.
+const TELLER_PIN_SALT = "finova-sandbox-teller-v1";
+const TELLER_PIN_HASH = "4cb4360cf44432c5a820f97244aba709df2ca7b758b0982cfb5b1ccd4d1d4328";
 const MIN_CENTS = 100;
 const OPENING_MIN_CENTS = 2500;
 const MAX_TRANSACTION_CENTS = 1000000;
@@ -57,6 +59,7 @@ const elements = {
   statusPin: $("#status-pin"),
   toggleStatus: $("#toggle-status"),
   closeAccount: $("#close-account"),
+  unlockAccount: $("#unlock-account"),
   balanceForm: $("#balance-form"),
   balanceAccount: $("#balance-account"),
   balanceResult: $("#balance-result"),
@@ -108,9 +111,43 @@ function timestampDaysAgo(days) {
   return date.toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
-function makeAccount(number, name, product, routing, status, pin, balanceCents, isDemo) {
+function toHex(bytes) {
+  return Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function randomHex(length) {
+  const bytes = crypto.getRandomValues(new Uint8Array(length));
+  return toHex(bytes);
+}
+
+function hexToBytes(hex) {
+  return Uint8Array.from(hex.match(/.{2}/g).map(byte => parseInt(byte, 16)));
+}
+
+async function sha256Hex(bytes) {
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return toHex(new Uint8Array(digest));
+}
+
+async function hashAccountPin(pin, pinSalt) {
+  const salt = hexToBytes(pinSalt);
+  const pinBytes = new TextEncoder().encode(pin);
+  const input = new Uint8Array(salt.length + pinBytes.length);
+  input.set(salt);
+  input.set(pinBytes, salt.length);
+  return sha256Hex(input);
+}
+
+async function verifyTellerPin(enteredPin) {
+  const input = new TextEncoder().encode(`${TELLER_PIN_SALT}:${enteredPin}`);
+  return (await sha256Hex(input)) === TELLER_PIN_HASH;
+}
+
+async function makeAccount(number, name, product, routing, status, pin, balanceCents, isDemo) {
+  const pinSalt = randomHex(16);
+  const pinHash = await hashAccountPin(pin, pinSalt);
   return {
-    number, name, product, routing, status, pin,
+    number, name, product, routing, status, pinSalt, pinHash,
     failedPinAttempts: 0, locked: false, closed: false, balanceCents, is_demo: isDemo
   };
 }
@@ -123,12 +160,12 @@ function makeTransaction(id, reference, timestamp, accountNumber, type,
   };
 }
 
-function demoWorkspace() {
-  const accounts = [
+async function demoWorkspace() {
+  const accounts = await Promise.all([
     makeAccount(10010001, DEMO_ACCOUNT_NAMES.get(10010001), "Checking", "HARB0001001", "ACTIVE", "1234", DEMO_CHECKING_BALANCE, 1),
     makeAccount(10020002, DEMO_ACCOUNT_NAMES.get(10020002), "Savings", "HARB0002002", "ACTIVE", "2468", DEMO_SAVINGS_BALANCE, 1),
     makeAccount(20030003, DEMO_ACCOUNT_NAMES.get(20030003), "Business Reserve", "HARB0003003", "FROZEN", "9999", DEMO_RESERVE_BALANCE, 1)
-  ];
+  ]);
   const transactions = [
     makeTransaction(1, "TXN-DEMO-001", timestampDaysAgo(4), 10010001, "DEPOSIT", DEMO_CHECKING_BALANCE - 65000, "Opening checking balance", "COMPLETED", "", DEMO_CHECKING_BALANCE - 65000),
     makeTransaction(2, "TXN-DEMO-002", timestampDaysAgo(3), 10010001, "DEPOSIT", 100000, "Monthly deposit", "COMPLETED", "", DEMO_CHECKING_BALANCE + 35000),
@@ -156,7 +193,8 @@ function validState(value) {
       typeof account.routing === "string" &&
       (account.is_demo === 0 || account.is_demo === 1) &&
       ["ACTIVE", "FROZEN", "CLOSED"].includes(account.status) &&
-      /^[0-9]{4}$/.test(account.pin) &&
+      /^[0-9a-f]{32}$/.test(account.pinSalt) &&
+      /^[0-9a-f]{64}$/.test(account.pinHash) &&
       Number.isInteger(account.failedPinAttempts) && account.failedPinAttempts >= 0 &&
       account.failedPinAttempts <= 3 && typeof account.locked === "boolean" &&
       typeof account.closed === "boolean" &&
@@ -178,11 +216,11 @@ function validState(value) {
     );
 }
 
-function loadWorkspace() {
+async function loadWorkspace() {
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
     if (saved === null) {
-      state = demoWorkspace();
+      state = await demoWorkspace();
       if (!persist(state)) storageReady = false;
       return;
     }
@@ -195,7 +233,7 @@ function loadWorkspace() {
       state.accounts.every(account => account.is_demo === 1 && seedAccounts.has(account.number)) &&
       state.transactions.every(transaction => transaction.reference.startsWith("TXN-DEMO-"));
     if (isUnmodifiedDemoSeed) {
-      state = demoWorkspace();
+      state = await demoWorkspace();
       if (!persist(state)) {
         showNotice("Updated demo balances are shown but could not be saved in this browser.", "error");
       }
@@ -295,12 +333,13 @@ function recordOpeningDecline(accountNumber, reason) {
   return true;
 }
 
-function verifyPin(account, enteredPin, type, description, amountCents = 0) {
+async function verifyPin(account, enteredPin, type, description, amountCents = 0) {
   if (account.locked || account.failedPinAttempts >= 3) {
     decline(account, type, amountCents, description, "Account locked after 3 failed PIN attempts");
     return null;
   }
-  if (!/^[0-9]{4}$/.test(enteredPin) || enteredPin !== account.pin) {
+  if (!/^[0-9]{4}$/.test(enteredPin) ||
+      (await hashAccountPin(enteredPin, account.pinSalt)) !== account.pinHash) {
     const next = structuredClone(state);
     const target = accountByNumber(account.number, next.accounts);
     target.failedPinAttempts += 1;
@@ -361,9 +400,13 @@ function renderAccounts() {
     numberCell.className = "account-number";
     numberCell.textContent = `#${account.number}`;
     const holderCell = document.createElement("td");
-    holderCell.innerHTML = `<span class="account-holder"></span><br><span class="timestamp"></span>`;
-    holderCell.querySelector(".account-holder").textContent = account.name;
-    holderCell.querySelector(".timestamp").textContent = account.product;
+    const holder = document.createElement("span");
+    holder.className = "account-holder";
+    holder.textContent = account.name;
+    const product = document.createElement("span");
+    product.className = "timestamp";
+    product.textContent = account.product;
+    holderCell.append(holder, document.createElement("br"), product);
     const routingCell = document.createElement("td");
     routingCell.className = "timestamp";
     routingCell.textContent = account.routing;
@@ -430,36 +473,58 @@ function renderTransactions() {
   elements.transactionsBody.replaceChildren();
   for (const transaction of rows) {
     const row = document.createElement("tr");
-    row.innerHTML = `
-      <td><span class="reference"></span><br><span class="type-label"></span></td>
-      <td><span class="account-number"></span><br><span class="status-pill verification-badge"></span></td><td class="timestamp"></td>
-      <td><span class="description"></span><br><span class="declined-text"></span></td>
-      <td><span class="status-pill"></span></td><td class="amount-cell"></td><td class="amount-cell"></td>`;
-    row.querySelector(".reference").textContent = transaction.reference;
-    row.querySelector(".type-label").textContent = transaction.type;
-    row.querySelector(".account-number").textContent = `#${transaction.accountNumber}`;
-    const verificationBadge = row.querySelector(".verification-badge");
+    const referenceCell = document.createElement("td");
+    const reference = document.createElement("span");
+    reference.className = "reference";
+    const typeLabel = document.createElement("span");
+    typeLabel.className = "type-label";
+    referenceCell.append(reference, document.createElement("br"), typeLabel);
+    const accountCell = document.createElement("td");
+    const accountNumber = document.createElement("span");
+    accountNumber.className = "account-number";
+    const verificationBadge = document.createElement("span");
+    verificationBadge.className = "status-pill verification-badge";
+    accountCell.append(accountNumber, document.createElement("br"), verificationBadge);
+    const dateCell = document.createElement("td");
+    dateCell.className = "timestamp";
+    const descriptionCell = document.createElement("td");
+    const description = document.createElement("span");
+    description.className = "description";
+    const declinedText = document.createElement("span");
+    declinedText.className = "declined-text";
+    descriptionCell.append(description, document.createElement("br"), declinedText);
+    const statusCell = document.createElement("td");
+    const status = document.createElement("span");
+    status.className = "status-pill";
+    statusCell.append(status);
+    const amountCell = document.createElement("td");
+    amountCell.className = "amount-cell";
+    const balanceCell = document.createElement("td");
+    balanceCell.className = "amount-cell";
+    reference.textContent = transaction.reference;
+    typeLabel.textContent = transaction.type;
+    accountNumber.textContent = `#${transaction.accountNumber}`;
     verificationBadge.textContent = verificationLabel(transaction);
     verificationBadge.classList.add(
       verificationBadge.textContent === "SANDBOX / DEMO" ? "demo" :
         verificationBadge.textContent === "VERIFIED" ? "verified" : "pending"
     );
     const date = new Date(transaction.timestamp);
-    row.children[2].textContent = Number.isNaN(date.getTime())
+    dateCell.textContent = Number.isNaN(date.getTime())
       ? transaction.timestamp
       : date.toISOString().replace("T", " ").replace(".000Z", " UTC").replace(/Z$/, " UTC");
-    row.querySelector(".description").textContent = transaction.description || "—";
-    row.querySelector(".declined-text").textContent = transaction.reason
+    description.textContent = transaction.description || "—";
+    declinedText.textContent = transaction.reason
       ? `Reason: ${transaction.reason}` : "";
-    const status = row.querySelector(".status-pill");
     status.textContent = transaction.status;
     if (transaction.status === "DECLINED") status.classList.add("frozen");
-    row.children[5].textContent = formatMoney(transaction.amountCents);
-    row.children[5].classList.toggle("money-negative",
+    amountCell.textContent = formatMoney(transaction.amountCents);
+    amountCell.classList.toggle("money-negative",
       ["WITHDRAWAL", "TRANSFER_OUT"].includes(transaction.type));
-    row.children[5].classList.toggle("money-positive",
+    amountCell.classList.toggle("money-positive",
       ["DEPOSIT", "TRANSFER_IN"].includes(transaction.type));
-    row.children[6].textContent = formatMoney(transaction.balanceAfterCents);
+    balanceCell.textContent = formatMoney(transaction.balanceAfterCents);
+    row.append(referenceCell, accountCell, dateCell, descriptionCell, statusCell, amountCell, balanceCell);
     elements.transactionsBody.append(row);
   }
   elements.transactionsEmpty.hidden = rows.length > 0;
@@ -525,7 +590,7 @@ function saveDecline(account, type, amount, description, reason, workingState = 
   return true;
 }
 
-function submitMoney(type) {
+async function submitMoney(type) {
   if (!storageReady) return;
   const account = accountByNumber(elements.moneyAccount.value);
   if (!account) {
@@ -542,7 +607,7 @@ function submitMoney(type) {
     return;
   }
   if (type === "WITHDRAWAL") {
-    working = verifyPin(account, elements.moneyPin.value, type, description, amount || 0);
+    working = await verifyPin(account, elements.moneyPin.value, type, description, amount || 0);
     if (!working) return;
   }
   const workingAccount = accountByNumber(account.number, working.accounts);
@@ -565,7 +630,7 @@ function submitMoney(type) {
   }
 }
 
-function submitTransfer(event) {
+async function submitTransfer(event) {
   event.preventDefault();
   if (!storageReady) return;
   const sender = accountByNumber(elements.transferFrom.value);
@@ -582,7 +647,7 @@ function submitTransfer(event) {
       "Enter a valid positive amount with at most two decimals");
     return;
   }
-  let working = verifyPin(sender, elements.transferPin.value, "TRANSFER_OUT",
+  let working = await verifyPin(sender, elements.transferPin.value, "TRANSFER_OUT",
     description, amount);
   if (!working) return;
   const workingSender = accountByNumber(sender.number, working.accounts);
@@ -626,14 +691,14 @@ function submitTransfer(event) {
   }
 }
 
-function toggleAccountStatus() {
+async function toggleAccountStatus() {
   if (!storageReady) return;
   const account = accountByNumber(elements.statusAccount.value);
   if (!account) {
     showNotice("Select an open account.", "error");
     return;
   }
-  let next = verifyPin(account, elements.statusPin.value, "ACCOUNT_STATUS", "Account status change");
+  let next = await verifyPin(account, elements.statusPin.value, "ACCOUNT_STATUS", "Account status change");
   if (!next) return;
   const target = accountByNumber(account.number, next.accounts);
   const freezing = target.status === "ACTIVE";
@@ -652,19 +717,22 @@ function toggleAccountStatus() {
   }
 }
 
-function closeAccount() {
+async function closeAccount() {
   if (!storageReady) return;
   const account = accountByNumber(elements.statusAccount.value);
   if (!account) {
     showNotice("Select an open account.", "error");
     return;
   }
-  if (account.balanceCents !== 0) {
+  const working = await verifyPin(account, elements.statusPin.value, "ACCOUNT_CLOSED", "Account closure");
+  if (!working) return;
+  const workingAccount = accountByNumber(account.number, working.accounts);
+  if (workingAccount.balanceCents !== 0) {
     saveDecline(account, "ACCOUNT_CLOSED", 0, "Account closure",
       "Account must have a zero balance");
     return;
   }
-  const next = structuredClone(state);
+  const next = structuredClone(working);
   const target = accountByNumber(account.number, next.accounts);
   target.closed = true;
   target.status = "CLOSED";
@@ -678,7 +746,35 @@ function closeAccount() {
   }
 }
 
-function createAccount(event) {
+async function unlockAccount() {
+  if (!storageReady) return;
+  const account = accountByNumber(elements.statusAccount.value);
+  if (!account) {
+    showNotice("Select an open account.", "error");
+    return;
+  }
+  const tellerPin = window.prompt("Teller PIN:");
+  if (tellerPin === null || !(await verifyTellerPin(tellerPin))) {
+    showNotice("Account unlock denied: incorrect teller PIN.", "error");
+    return;
+  }
+  const next = structuredClone(state);
+  const target = accountByNumber(account.number, next.accounts);
+  target.locked = false;
+  target.failedPinAttempts = 0;
+  if (!appendTransaction(next, target, {
+    type: "ACCOUNT_UNLOCKED", amountCents: 0,
+    description: "Teller-authorized account unlock",
+    status: "COMPLETED", reason: ""
+  })) return;
+  if (persist(next)) {
+    elements.statusPin.value = "";
+    showNotice(`Account #${target.number} unlocked.`, "success");
+    render();
+  }
+}
+
+async function createAccount(event) {
   event.preventDefault();
   if (!storageReady) return;
   const name = elements.holderName.value.trim();
@@ -710,7 +806,7 @@ function createAccount(event) {
     showNotice("No account numbers remain.", "error");
     return;
   }
-  if (tellerPin !== TELLER_PIN) {
+  if (!(await verifyTellerPin(tellerPin))) {
     tellerFailedAttempts += 1;
     const reason = tellerFailedAttempts >= 3
       ? "Invalid teller authorization PIN; account opening rejected after 3 attempts"
@@ -742,7 +838,7 @@ function createAccount(event) {
     return;
   }
   const next = structuredClone(state);
-  const account = makeAccount(number, name, product,
+  const account = await makeAccount(number, name, product,
     `HARB${String(number % 10000000).padStart(7, "0")}`, "ACTIVE", pin, amount, 0);
   next.accounts.push(account);
   if (!appendTransaction(next, account, {
@@ -788,11 +884,16 @@ function downloadStatement() {
   URL.revokeObjectURL(url);
 }
 
-function resetToDemo(message, askFirst) {
-  if (askFirst && !window.confirm("Replace this browser's sandbox records with the three demo accounts?")) {
+async function resetToDemo(message) {
+  if (!window.confirm("Replace this browser's sandbox records with the three demo accounts?")) {
     return;
   }
-  const next = demoWorkspace();
+  const tellerPin = window.prompt("Teller PIN:");
+  if (tellerPin === null || !(await verifyTellerPin(tellerPin))) {
+    showNotice("Demo reset denied: incorrect teller PIN.", "error");
+    return;
+  }
+  const next = await demoWorkspace();
   if (persist(next)) {
     elements.balanceResult.textContent = "";
     elements.filterSearch.value = "";
@@ -814,6 +915,7 @@ elements.moneyForm.addEventListener("submit", event => {
 elements.transferForm.addEventListener("submit", submitTransfer);
 elements.toggleStatus.addEventListener("click", toggleAccountStatus);
 elements.closeAccount.addEventListener("click", closeAccount);
+elements.unlockAccount.addEventListener("click", unlockAccount);
 elements.balanceForm.addEventListener("submit", event => {
   event.preventDefault();
   const account = accountByNumber(elements.balanceAccount.value);
@@ -839,9 +941,8 @@ for (const filter of [
 ]) filter.addEventListener("input", renderTransactions);
 elements.downloadCsv.addEventListener("click", downloadStatement);
 elements.loadDemo.addEventListener("click", () =>
-  resetToDemo("Demo accounts loaded. Use the displayed PINs to try protected operations.", true));
+  resetToDemo("Demo accounts loaded. Use the displayed PINs to try protected operations."));
 elements.resetWorkspace.addEventListener("click", () =>
-  resetToDemo("Workspace reset to the original demo accounts.", false));
+  resetToDemo("Workspace reset to the original demo accounts."));
 
-loadWorkspace();
-render();
+loadWorkspace().then(() => render());
