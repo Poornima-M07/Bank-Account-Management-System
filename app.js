@@ -69,7 +69,13 @@ const elements = {
   filterStatus: $("#filter-status"),
   loadDemo: $("#load-demo"),
   resetWorkspace: $("#reset-workspace"),
-  downloadCsv: $("#download-csv")
+  downloadCsv: $("#download-csv"),
+  finovaiPanel: $("#finovai-panel"),
+  finovaiToggle: $("#finovai-toggle"),
+  finovaiClose: $("#finovai-close"),
+  finovaiMessages: $("#finovai-messages"),
+  finovaiForm: $("#finovai-form"),
+  finovaiInput: $("#finovai-input")
 };
 
 let state = { accounts: [], transactions: [] };
@@ -80,6 +86,126 @@ function showNotice(message, kind = "") {
   elements.notice.textContent = message;
   elements.notice.className = `notice${kind ? ` ${kind}` : ""}`;
   elements.notice.hidden = false;
+}
+
+function finovaiAnswer(question) {
+  const text = question.toLowerCase();
+  if (/\b(transfer|send money|move money)\b/.test(text)) {
+    return {
+      message: "Use Transfer funds to choose the sender and recipient, enter an amount and note, then provide the sender’s PIN. Transfers are limited to ₹1–₹10,000 per transaction and count toward the sender’s ₹5,000 daily withdrawal limit.",
+      target: "transfer-form",
+      label: "Go to Transfer funds"
+    };
+  }
+  if (/\b(withdraw|withdrawal)\b/.test(text)) {
+    return {
+      message: "In Deposit or withdraw, select an account, enter the amount, and choose Withdraw. A correct account PIN is required. Withdrawals are limited to ₹1–₹10,000 per transaction and ₹5,000 per account per UTC day.",
+      target: "money-form",
+      label: "Go to Deposit or withdraw"
+    };
+  }
+  if (/\b(view|list|show|find|where)\b.*\b(accounts|account list|register)\b|\b(accounts|account list|register)\b.*\b(view|list|show|find)\b/.test(text)) {
+    return {
+      message: "The account register is at the top of the main column. It shows account type, status, verification, and available balance.",
+      target: "accounts-panel",
+      label: "Go to account register"
+    };
+  }
+  if (/\b(deposit|add money)\b/.test(text)) {
+    return {
+      message: "In Deposit or withdraw, select an account, enter an amount from ₹1 to ₹10,000, and choose Deposit. Deposits do not require an account PIN in this simulation.",
+      target: "money-form",
+      label: "Go to Deposit or withdraw"
+    };
+  }
+  if (/\b(open|create|new)\b.*\b(account|customer)\b|\b(account|customer)\b.*\b(open|create)\b/.test(text)) {
+    return {
+      message: "Create account is in the right-hand account opening panel. The sandbox asks for a holder name, product, teller PIN (demo: 0000), KYC reference, verification confirmation, a matching four-digit account PIN, and an opening deposit of ₹25–₹10,000.",
+      target: "create-form",
+      label: "Go to Create account"
+    };
+  }
+  if (/\b(balance|available funds)\b/.test(text)) {
+    return {
+      message: "Use Check a balance near the bottom of the operations column, select an open account, and choose Show balance. You can also use an account’s Check balance action in the account register.",
+      target: "balance-form",
+      label: "Go to Check a balance"
+    };
+  }
+  if (/\b(freeze|unfreeze|locked|unlock|close account|account status)\b/.test(text)) {
+    return {
+      message: "Use Manage account status in the operations column. Freeze/unfreeze requires the account PIN; closing is allowed only at a zero balance. Unlock account is available for locked demo accounts.",
+      target: "status-form",
+      label: "Go to Manage account status"
+    };
+  }
+  if (/\b(limits?|maximum|minimum|rule|fee|cost)\b/.test(text)) {
+    return {
+      message: "Sandbox rules: deposits, withdrawals, and transfers are ₹1–₹10,000 per transaction; withdrawals and outgoing transfers share a ₹5,000 per-account UTC-day limit. New accounts need an opening deposit of ₹25–₹10,000. These are demo rules, not real bank terms."
+    };
+  }
+  if (/\b(ledger|history|statement|transaction|csv|export)\b/.test(text)) {
+    return {
+      message: "The Transaction ledger is below the account register. Search or filter by account, type, or status; Download CSV statement exports the currently filtered entries.",
+      target: "transactions-panel",
+      label: "Go to Transaction ledger"
+    };
+  }
+  if (/\b(pin|password|credential|security)\b/.test(text)) {
+    return {
+      message: "Use only the published demo PINs in this sandbox: 1234, 2468, and 9999 for the sample accounts; teller PIN 0000 for account opening. Never enter a real PIN or personal information in FinovAI."
+    };
+  }
+  if (/\b(reset|demo|sandbox|sample account)\b/.test(text)) {
+    return {
+      message: "Load Demo / Sandbox Accounts or Reset workspace at the top to restore the sample records. Both actions ask for the demo teller PIN (0000) and confirmation. Reset replaces this browser’s sandbox data.",
+      target: "load-demo",
+      label: "Go to demo controls"
+    };
+  }
+  if (/\b(account|accounts|list|navigation|navigate|where|help|start|hello|hi)\b/.test(text)) {
+    return {
+      message: "The account register and transaction ledger are in the main column. Account opening, deposits, withdrawals, transfers, status changes, and balance lookup are in the operations column. Ask me about a task, or use one of the buttons below the chat."
+    };
+  }
+  return {
+    message: "I can help with opening accounts, deposits, withdrawals, transfers, balances, account status, demo reset, transaction history, and sandbox limits. Please don’t share PINs or personal information."
+  };
+}
+
+function appendFinovaiMessage(message, className) {
+  const bubble = document.createElement("div");
+  bubble.className = `chat-message ${className}`;
+  bubble.textContent = message;
+  elements.finovaiMessages.append(bubble);
+  elements.finovaiMessages.scrollTop = elements.finovaiMessages.scrollHeight;
+}
+
+function navigateFromFinovai(targetId) {
+  const target = document.getElementById(targetId);
+  if (!target) return;
+  target.scrollIntoView({ behavior: "smooth", block: "center" });
+  const firstControl = target.matches("input, select, button")
+    ? target
+    : target.querySelector("input, select, button");
+  if (firstControl) firstControl.focus({ preventScroll: true });
+}
+
+function sendFinovaiMessage(question) {
+  const cleanedQuestion = question.trim();
+  if (!cleanedQuestion) return;
+  appendFinovaiMessage(cleanedQuestion, "user-message");
+  const answer = finovaiAnswer(cleanedQuestion);
+  appendFinovaiMessage(answer.message, "assistant-message");
+  if (answer.target) {
+    const action = document.createElement("button");
+    action.className = "chat-action";
+    action.type = "button";
+    action.textContent = answer.label;
+    action.addEventListener("click", () => navigateFromFinovai(answer.target));
+    elements.finovaiMessages.append(action);
+  }
+  elements.finovaiMessages.scrollTop = elements.finovaiMessages.scrollHeight;
 }
 
 function formatMoney(cents) {
@@ -940,6 +1066,32 @@ for (const filter of [
   elements.filterSearch, elements.filterAccount, elements.filterType, elements.filterStatus
 ]) filter.addEventListener("input", renderTransactions);
 elements.downloadCsv.addEventListener("click", downloadStatement);
+elements.finovaiToggle.addEventListener("click", () => {
+  const isOpening = elements.finovaiPanel.hidden;
+  elements.finovaiPanel.hidden = !isOpening;
+  elements.finovaiToggle.setAttribute("aria-expanded", String(isOpening));
+  if (isOpening) elements.finovaiInput.focus();
+});
+elements.finovaiClose.addEventListener("click", () => {
+  elements.finovaiPanel.hidden = true;
+  elements.finovaiToggle.setAttribute("aria-expanded", "false");
+  elements.finovaiToggle.focus();
+});
+elements.finovaiPanel.addEventListener("keydown", event => {
+  if (event.key === "Escape") elements.finovaiClose.click();
+});
+elements.finovaiForm.addEventListener("submit", event => {
+  event.preventDefault();
+  sendFinovaiMessage(elements.finovaiInput.value);
+  elements.finovaiInput.value = "";
+  elements.finovaiInput.focus();
+});
+for (const suggestion of document.querySelectorAll(".chat-suggestions button")) {
+  suggestion.addEventListener("click", () => {
+    sendFinovaiMessage(suggestion.textContent);
+    elements.finovaiInput.focus();
+  });
+}
 elements.loadDemo.addEventListener("click", () =>
   resetToDemo("Demo accounts loaded. Use the displayed PINs to try protected operations."));
 elements.resetWorkspace.addEventListener("click", () =>
