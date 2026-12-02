@@ -81,6 +81,7 @@ const elements = {
 let state = { accounts: [], transactions: [] };
 let storageReady = true;
 let tellerFailedAttempts = 0;
+let finovaiCloseTimer;
 
 function showNotice(message, kind = "") {
   elements.notice.textContent = message;
@@ -132,7 +133,14 @@ function finovaiAnswer(question) {
       label: "Go to Check a balance"
     };
   }
-  if (/\b(freeze|unfreeze|locked|unlock|close account|account status)\b/.test(text)) {
+  if (/\b(card|debit card|credit card)\b/.test(text)) {
+    return {
+      message: "Card controls aren’t available in this banking sandbox. You can manage account status instead: freeze or unfreeze an account, close a zero-balance account, or unlock a demo account.",
+      target: "status-form",
+      label: "Go to Manage account status"
+    };
+  }
+  if (/\b(freeze|unfreeze|locked|unlock|close account|account status|account controls)\b/.test(text)) {
     return {
       message: "Use Manage account status in the operations column. Freeze/unfreeze requires the account PIN; closing is allowed only at a zero balance. Unlock account is available for locked demo accounts.",
       target: "status-form",
@@ -144,7 +152,7 @@ function finovaiAnswer(question) {
       message: "Sandbox rules: deposits, withdrawals, and transfers are ₹1–₹10,000 per transaction; withdrawals and outgoing transfers share a ₹5,000 per-account UTC-day limit. New accounts need an opening deposit of ₹25–₹10,000. These are demo rules, not real bank terms."
     };
   }
-  if (/\b(ledger|history|statement|transaction|csv|export)\b/.test(text)) {
+  if (/\b(ledger|histories|history|statements?|transactions?|csv|export)\b/.test(text)) {
     return {
       message: "The Transaction ledger is below the account register. Search or filter by account, type, or status; Download CSV statement exports the currently filtered entries.",
       target: "transactions-panel",
@@ -195,17 +203,29 @@ function sendFinovaiMessage(question) {
   const cleanedQuestion = question.trim();
   if (!cleanedQuestion) return;
   appendFinovaiMessage(cleanedQuestion, "user-message");
-  const answer = finovaiAnswer(cleanedQuestion);
-  appendFinovaiMessage(answer.message, "assistant-message");
-  if (answer.target) {
-    const action = document.createElement("button");
-    action.className = "chat-action";
-    action.type = "button";
-    action.textContent = answer.label;
-    action.addEventListener("click", () => navigateFromFinovai(answer.target));
-    elements.finovaiMessages.append(action);
+  const typing = document.createElement("div");
+  typing.className = "chat-message assistant-message chat-typing";
+  typing.setAttribute("role", "status");
+  typing.setAttribute("aria-label", "FinovAI is typing");
+  for (let index = 0; index < 3; index += 1) {
+    typing.append(document.createElement("span"));
   }
+  elements.finovaiMessages.append(typing);
   elements.finovaiMessages.scrollTop = elements.finovaiMessages.scrollHeight;
+  const answer = finovaiAnswer(cleanedQuestion);
+  window.setTimeout(() => {
+    typing.remove();
+    appendFinovaiMessage(answer.message, "assistant-message");
+    if (answer.target) {
+      const action = document.createElement("button");
+      action.className = "chat-action";
+      action.type = "button";
+      action.textContent = answer.label;
+      action.addEventListener("click", () => navigateFromFinovai(answer.target));
+      elements.finovaiMessages.append(action);
+    }
+    elements.finovaiMessages.scrollTop = elements.finovaiMessages.scrollHeight;
+  }, 450);
 }
 
 function formatMoney(cents) {
@@ -1066,15 +1086,29 @@ for (const filter of [
   elements.filterSearch, elements.filterAccount, elements.filterType, elements.filterStatus
 ]) filter.addEventListener("input", renderTransactions);
 elements.downloadCsv.addEventListener("click", downloadStatement);
+function setFinovaiOpen(isOpen) {
+  window.clearTimeout(finovaiCloseTimer);
+  elements.finovaiPanel.classList.remove("chat-closing");
+  elements.finovaiToggle.setAttribute("aria-expanded", String(isOpen));
+  if (isOpen) {
+    elements.finovaiPanel.hidden = false;
+    elements.finovaiPanel.setAttribute("aria-hidden", "false");
+    elements.finovaiInput.focus();
+    return;
+  }
+  elements.finovaiPanel.setAttribute("aria-hidden", "true");
+  elements.finovaiPanel.classList.add("chat-closing");
+  finovaiCloseTimer = window.setTimeout(() => {
+    elements.finovaiPanel.hidden = true;
+    elements.finovaiPanel.classList.remove("chat-closing");
+  }, 170);
+}
+
 elements.finovaiToggle.addEventListener("click", () => {
-  const isOpening = elements.finovaiPanel.hidden;
-  elements.finovaiPanel.hidden = !isOpening;
-  elements.finovaiToggle.setAttribute("aria-expanded", String(isOpening));
-  if (isOpening) elements.finovaiInput.focus();
+  setFinovaiOpen(elements.finovaiToggle.getAttribute("aria-expanded") !== "true");
 });
 elements.finovaiClose.addEventListener("click", () => {
-  elements.finovaiPanel.hidden = true;
-  elements.finovaiToggle.setAttribute("aria-expanded", "false");
+  setFinovaiOpen(false);
   elements.finovaiToggle.focus();
 });
 elements.finovaiPanel.addEventListener("keydown", event => {

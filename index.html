@@ -186,7 +186,7 @@
     </section>
     <footer>Finova bank account manager <span>•</span> Static files only <span>•</span> No real financial services</footer>
   </main>
-  <section id="finovai-panel" class="chat-panel" aria-labelledby="finovai-title" hidden>
+  <section id="finovai-panel" class="chat-panel" aria-labelledby="finovai-title" aria-hidden="true" hidden>
     <header class="chat-heading">
       <div class="chat-avatar" aria-hidden="true">F</div>
       <div><h2 id="finovai-title">FinovAI</h2><p>Application help · stays in this browser</p></div>
@@ -195,10 +195,10 @@
     <div id="finovai-messages" class="chat-messages" role="log" aria-live="polite" aria-relevant="additions">
       <div class="chat-message assistant-message">Hi, I’m FinovAI. I can explain features and take you to the right part of this banking sandbox. What would you like help with?</div>
     </div>
-    <div class="chat-suggestions" aria-label="Suggested questions">
-      <button type="button">How do I transfer?</button>
-      <button type="button">Show transaction limits</button>
-      <button type="button">Find the ledger</button>
+    <div class="chat-suggestions" aria-label="Quick actions">
+      <button type="button">Check Balance</button>
+      <button type="button">Recent Transactions</button>
+      <button type="button">Account Controls</button>
     </div>
     <form id="finovai-form" class="chat-form">
       <label class="visually-hidden" for="finovai-input">Ask FinovAI a question</label>
@@ -207,8 +207,11 @@
     </form>
     <p class="chat-disclaimer">Demo guidance only. Never enter account PINs or personal information here.</p>
   </section>
-  <button id="finovai-toggle" class="chat-toggle" type="button" aria-expanded="false" aria-controls="finovai-panel">
-    <span class="chat-toggle-icon" aria-hidden="true">✦</span><span>Ask FinovAI</span>
+  <button id="finovai-toggle" class="chat-toggle" type="button" aria-label="Open FinovAI assistant" aria-expanded="false" aria-controls="finovai-panel">
+    <svg class="chat-toggle-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none">
+      <path d="M3 9h18L12 4 3 9Zm2 2v7m4-7v7m6-7v7m4-7v7M3 20h18M2 22h20" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="m19 2 .55 1.45L21 4l-1.45.55L19 6l-.55-1.45L17 4l1.45-.55L19 2Z" fill="currentColor"/>
+    </svg>
   </button>
 </body>
 </html>
