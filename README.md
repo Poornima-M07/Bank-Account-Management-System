@@ -65,3 +65,5 @@ The site uses only the checked-in `index.html`, `style.css`, and `app.js`; there
 4. Open the published Pages URL. Demo account records are initialized in that browser's local storage and remain local to it.
 
 The site can be hosted on GitHub Pages because it is entirely static. It is not a real online banking service.
+
+FinovAI includes a **Sandbox Accounts** quick action that lists the demo account numbers, statuses, and test PINs from the table above. It also distinguishes the teller PIN (`0000`) used for sandbox account opening. These are demo-only credentials.

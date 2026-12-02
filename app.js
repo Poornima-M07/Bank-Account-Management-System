@@ -20,6 +20,13 @@ const DEMO_ACCOUNT_NAMES = new Map([
   [10020002, "Murali K"],
   [20030003, "Meera R"]
 ]);
+const SANDBOX_ACCOUNTS_GUIDANCE = [
+  "Demo accounts and test PINs:",
+  "Ram D — #10010001, Checking, ACTIVE — PIN 1234",
+  "Murali K — #10020002, Savings, ACTIVE — PIN 2468",
+  "Meera R — #20030003, Business Reserve, FROZEN — PIN 9999",
+  "Teller PIN 0000 is only for opening a sandbox account. These are demo credentials, never real banking credentials."
+].join("\n");
 
 const $ = selector => document.querySelector(selector);
 const elements = {
@@ -91,6 +98,13 @@ function showNotice(message, kind = "") {
 
 function finovaiAnswer(question) {
   const text = question.toLowerCase();
+  if (/\b(sandbox|demo|sample)\s+accounts?\b|\baccounts?\s+(sandbox|demo)\b/.test(text)) {
+    return {
+      message: SANDBOX_ACCOUNTS_GUIDANCE,
+      target: "accounts-panel",
+      label: "Go to account register"
+    };
+  }
   if (/\b(transfer|send money|move money)\b/.test(text)) {
     return {
       message: "Use Transfer funds to choose the sender and recipient, enter an amount and note, then provide the sender’s PIN. Transfers are limited to ₹1–₹10,000 per transaction and count toward the sender’s ₹5,000 daily withdrawal limit.",
@@ -161,7 +175,9 @@ function finovaiAnswer(question) {
   }
   if (/\b(pin|password|credential|security)\b/.test(text)) {
     return {
-      message: "Use only the published demo PINs in this sandbox: 1234, 2468, and 9999 for the sample accounts; teller PIN 0000 for account opening. Never enter a real PIN or personal information in FinovAI."
+      message: SANDBOX_ACCOUNTS_GUIDANCE,
+      target: "accounts-panel",
+      label: "Go to account register"
     };
   }
   if (/\b(reset|demo|sandbox|sample account)\b/.test(text)) {
