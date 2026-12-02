@@ -65,5 +65,3 @@ The site uses only the checked-in `index.html`, `style.css`, and `app.js`; there
 4. Open the published Pages URL. Demo account records are initialized in that browser's local storage and remain local to it.
 
 The site can be hosted on GitHub Pages because it is entirely static. It is not a real online banking service.
-
-The browser interface includes **FinovAI**, a local help chatbot for common tasks, sandbox rules, and navigation to account forms and the transaction ledger. It runs entirely in the browser, does not call an AI service, and should not be given PINs or personal information.
