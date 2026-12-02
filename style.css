@@ -14,9 +14,19 @@
 
 * { box-sizing: border-box; }
 
+html {
+  width: 100%;
+  overflow-x: hidden;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
 body {
   margin: 0;
-  min-width: 320px;
+  width: 100%;
+  min-width: 0;
+  overflow-x: hidden;
+  touch-action: manipulation;
   background:
     radial-gradient(ellipse at 87% 1%, rgba(218, 234, 255, .66), transparent 34rem),
     #f4f7fb;
@@ -298,6 +308,14 @@ footer span { padding: 0 5px; color: #c5cdd6; }
   .topbar { height: 62px; padding: 0 4%; }
   .secure-label { font-size: 10px; }
   .page { width: calc(100% - 24px); margin-top: 24px; }
+  input, select { min-height: 44px; font-size: 16px; }
+  .button { min-height: 44px; }
+  label, .filters label { font-size: 12px; }
+  .filters input, .filters select { min-height: 44px; font-size: 16px; }
+  .chat-form input { min-height: 44px; font-size: 16px; }
+  .chat-form .button { min-height: 44px; }
+  .row-action { min-height: 36px; }
+  .chat-suggestions button { min-height: 36px; font-size: 10px; }
   .intro { margin-bottom: 22px; }
   .intro { flex-direction: column; align-items: flex-start; }
   h1 { font-size: 30px; }
@@ -392,4 +410,26 @@ footer span { padding: 0 5px; color: #c5cdd6; }
   .transactions-panel td:last-child { grid-column: auto; }
   .ledger-heading .button { width: 100%; }
   .filters { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 360px) {
+  .topbar { padding-right: 12px; padding-left: 12px; }
+  .secure-label { max-width: 112px; }
+  .page { width: calc(100% - 20px); }
+  .panel,
+  .accounts-panel,
+  .transactions-panel,
+  .action-panel,
+  .balance-panel { padding-right: 12px; padding-left: 12px; }
+  .summary-card { padding-right: 11px; padding-left: 11px; }
+  .summary-icon { flex: 0 0 27px; }
+  .summary-label { letter-spacing: .55px; }
+  .summary-value { overflow-wrap: anywhere; }
+  .demo-banner { padding-right: 10px; padding-left: 10px; }
+  .accounts-panel tr,
+  .transactions-panel tr { padding: 10px; }
+  .chat-panel { right: 8px; width: calc(100vw - 16px); }
+  .chat-toggle { right: 10px; }
+  .chat-form { padding-right: 10px; padding-left: 10px; }
+  .chat-suggestions { padding-right: 10px; padding-left: 10px; }
 }
