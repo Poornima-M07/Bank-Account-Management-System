@@ -559,9 +559,11 @@ function renderAccounts() {
   for (const account of state.accounts) {
     const row = document.createElement("tr");
     const numberCell = document.createElement("td");
+    numberCell.dataset.label = "Account";
     numberCell.className = "account-number";
     numberCell.textContent = `#${account.number}`;
     const holderCell = document.createElement("td");
+    holderCell.dataset.label = "Holder / product";
     const holder = document.createElement("span");
     holder.className = "account-holder";
     holder.textContent = account.name;
@@ -570,9 +572,11 @@ function renderAccounts() {
     product.textContent = account.product;
     holderCell.append(holder, document.createElement("br"), product);
     const routingCell = document.createElement("td");
+    routingCell.dataset.label = "Routing";
     routingCell.className = "timestamp";
     routingCell.textContent = account.routing;
     const statusCell = document.createElement("td");
+    statusCell.dataset.label = "Status";
     const status = document.createElement("span");
     status.className = `status-pill ${account.status.toLowerCase()}`;
     status.textContent = account.status;
@@ -587,11 +591,14 @@ function renderAccounts() {
       statusCell.append(locked);
     }
     const verificationCell = document.createElement("td");
+    verificationCell.dataset.label = "Verification";
     verificationCell.append(verification);
     const balanceCell = document.createElement("td");
+    balanceCell.dataset.label = "Available balance";
     balanceCell.className = "amount-cell";
     balanceCell.textContent = formatMoney(account.balanceCents);
     const actionCell = document.createElement("td");
+    actionCell.dataset.label = "Action";
     const balanceButton = document.createElement("button");
     balanceButton.className = "row-action";
     balanceButton.type = "button";
@@ -636,32 +643,39 @@ function renderTransactions() {
   for (const transaction of rows) {
     const row = document.createElement("tr");
     const referenceCell = document.createElement("td");
+    referenceCell.dataset.label = "Reference / type";
     const reference = document.createElement("span");
     reference.className = "reference";
     const typeLabel = document.createElement("span");
     typeLabel.className = "type-label";
     referenceCell.append(reference, document.createElement("br"), typeLabel);
     const accountCell = document.createElement("td");
+    accountCell.dataset.label = "Account";
     const accountNumber = document.createElement("span");
     accountNumber.className = "account-number";
     const verificationBadge = document.createElement("span");
     verificationBadge.className = "status-pill verification-badge";
     accountCell.append(accountNumber, document.createElement("br"), verificationBadge);
     const dateCell = document.createElement("td");
+    dateCell.dataset.label = "Timestamp";
     dateCell.className = "timestamp";
     const descriptionCell = document.createElement("td");
+    descriptionCell.dataset.label = "Description";
     const description = document.createElement("span");
     description.className = "description";
     const declinedText = document.createElement("span");
     declinedText.className = "declined-text";
     descriptionCell.append(description, document.createElement("br"), declinedText);
     const statusCell = document.createElement("td");
+    statusCell.dataset.label = "Status";
     const status = document.createElement("span");
     status.className = "status-pill";
     statusCell.append(status);
     const amountCell = document.createElement("td");
+    amountCell.dataset.label = "Amount";
     amountCell.className = "amount-cell";
     const balanceCell = document.createElement("td");
+    balanceCell.dataset.label = "Balance after";
     balanceCell.className = "amount-cell";
     reference.textContent = transaction.reference;
     typeLabel.textContent = transaction.type;
